@@ -18,6 +18,7 @@ import base64
 import json
 import logging
 import time
+import uuid
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -40,7 +41,7 @@ class PhoneCallSession:
         self.ws = websocket
         self.stt = stt
         self.tts = tts
-        self.agent = AgentSession(session_id=f"phone-{int(time.time() * 1000)}")
+        self.agent = AgentSession(session_id=f"phone-{uuid.uuid4().hex[:12]}")
         self.vad = EnergyVAD()
 
         self.stream_sid: Optional[str] = None

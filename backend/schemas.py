@@ -44,7 +44,9 @@ class LeadBase(BaseModel):
 
 
 class LeadCreate(LeadBase):
-    pass
+    # None lets save_lead derive the status from the merged fields; the old default of
+    # "new" downgraded an already-qualified lead every time it was re-posted.
+    status: Optional[LeadStatus] = None
 
 
 class LeadUpdate(BaseModel):
@@ -102,7 +104,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    session_id: Optional[str] = "default-session"
+    session_id: Optional[str] = None  # omitted -> the server starts a new session and returns its id
     message: str
     caller_phone: Optional[str] = None
     caller_name: Optional[str] = None

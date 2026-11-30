@@ -88,10 +88,16 @@ class Lead(Base):
         cascade="all, delete-orphan",
     )
 
+    @property
+    def conversations_count(self) -> int:
+        """Number of calls for this lead. Only counts when the relationship is already loaded,
+        so serializing a lead never triggers a lazy load (which fails under async SQLAlchemy).
+        Without this property LeadOut always reported 0 conversations."""
+        convs = self.__dict__.get("conversations")
+        return len(convs) if convs else 0
+
     def to_dict(self) -> dict:
-        conv_count = 0
-        if "conversations" in self.__dict__ and self.conversations:
-            conv_count = len(self.conversations)
+        conv_count = self.conversations_count
         return {
             "id": self.id,
             "name": self.name,

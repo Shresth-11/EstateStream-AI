@@ -14,7 +14,7 @@ async def search_properties(
     """
     Searches properties matching criteria:
     - location: substring / case-insensitive search
-    - budget_max: price <= budget_max (with a 10% flexible ceiling for close matches)
+    - budget_max: price <= budget_max (with a 5% flexible ceiling for close matches)
     - bhk: substring match on BHK config (e.g. '2' matches '2 BHK')
     """
     stmt = select(Property)
