@@ -4,7 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database import get_db
 from backend.models import Lead, LeadStatus
 from backend.schemas import LeadCreate, LeadOut, LeadUpdate
-from backend.services.lead_service import get_lead_by_id, get_leads, save_lead
+from sqlalchemy import select
+from backend.services.lead_service import _derive_status, get_lead_by_id, get_leads, normalize_phone, save_lead
 
 router = APIRouter(prefix="/api/leads", tags=["Leads"])
 
@@ -51,7 +52,8 @@ async def create_or_update_lead(
         financing_status=payload.financing_status,
         status=payload.status.value if payload.status else None,
     )
-    return lead
+    await db.commit()
+    return await get_lead_by_id(db, lead.id)
 
 
 @router.patch("/{lead_id}", response_model=LeadOut)
@@ -68,7 +70,13 @@ async def update_lead(
     if payload.name is not None:
         lead.name = payload.name
     if payload.phone is not None:
-        lead.phone = payload.phone
+        new_phone = normalize_phone(payload.phone)
+        if new_phone != lead.phone:
+            # Leads are upserted by phone, so two rows with one number would split a caller's history.
+            clash = await db.execute(select(Lead.id).where(Lead.phone == new_phone, Lead.id != lead.id))
+            if clash.scalar_one_or_none() is not None:
+                raise HTTPException(status_code=409, detail="Another lead already uses this phone number")
+        lead.phone = new_phone
     if payload.budget_min is not None:
         lead.budget_min = payload.budget_min
     if payload.budget_max is not None:
@@ -83,7 +91,10 @@ async def update_lead(
         lead.financing_status = payload.financing_status
     if payload.status is not None:
         lead.status = payload.status.value
+    elif lead.status != LeadStatus.NOT_INTERESTED.value:
+        # Edited fields can change qualification; keep status in step unless set explicitly.
+        lead.status = _derive_status(lead)
 
     await db.commit()
-    await db.refresh(lead)
-    return lead
+    # Reload with conversations so conversations_count is correct in the response.
+    return await get_lead_by_id(db, lead_id)

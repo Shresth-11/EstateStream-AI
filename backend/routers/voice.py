@@ -3,6 +3,8 @@ import base64
 import json
 import logging
 import time
+import uuid
+from xml.sax.saxutils import quoteattr
 from typing import Dict, Optional
 from fastapi import APIRouter, Depends, Request, Response, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,9 +48,9 @@ async def twilio_incoming_call(request: Request):
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Connect>
-        <Stream url="{stream_url}">
+        <Stream url={quoteattr(stream_url)}>
             <Parameter name="caller" value="inbound" />
-            <Parameter name="from" value="{caller_number}" />
+            <Parameter name="from" value={quoteattr(caller_number)} />
         </Stream>
     </Connect>
 </Response>"""
@@ -79,16 +81,25 @@ async def twilio_websocket_endpoint(websocket: WebSocket):
     from voice.telephony.phone_session import PhoneCallSession
 
     await websocket.accept()
-    stt = await asyncio.to_thread(get_stt)
-    tts = await asyncio.to_thread(get_tts)
-    call = PhoneCallSession(websocket, stt, tts)
+    call = None
     try:
+        # Engine loading is inside the try: if a model fails to load, the old code
+        # crashed in `finally` with a NameError on `call` and never closed the socket.
+        stt = await asyncio.to_thread(get_stt)
+        tts = await asyncio.to_thread(get_tts)
+        call = PhoneCallSession(websocket, stt, tts)
         await call.run()
     except WebSocketDisconnect:
         logger.info("Twilio media stream disconnected.")
     except Exception as e:
         logger.error(f"Error in phone call handler: {e}", exc_info=True)
     finally:
+        if call is None:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+            return
         try:
             async with AsyncSessionLocal() as db:
                 conv = await persist_session(db, call.agent, time.time() - call.started_at)
@@ -130,7 +141,9 @@ async def browser_audio_websocket(websocket: WebSocket):
     TTS audio streaming, interruption handling, and live transcript streaming.
     """
     await websocket.accept()
-    session_id = f"browser-{int(time.time())}"
+    # Second-resolution ids collided when two calls started together, which merged
+    # their placeholder leads ("unknown-<session>").
+    session_id = f"browser-{uuid.uuid4().hex[:12]}"
     agent = AgentSession(session_id=session_id)
     start_time = time.time()
 

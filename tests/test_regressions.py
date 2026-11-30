@@ -105,3 +105,45 @@ def test_twilio_status_callback_parses_form(client):
     # Bug: python-multipart was missing from requirements -> form parsing failed.
     r = client.post("/api/twilio/status-callback", data={"CallSid": "CA1", "CallStatus": "completed"})
     assert r.status_code == 200
+
+
+# --- Second audit pass ---
+
+def test_lead_conversations_count_is_reported():
+    """LeadOut.conversations_count was always 0 because Lead had no such attribute."""
+    with TestClient(app) as client:
+        leads = client.get("/api/leads").json()
+        assert any(l["conversations_count"] > 0 for l in leads), "seeded leads each have a call"
+
+
+def test_reposting_lead_without_status_keeps_it_qualified():
+    """LeadCreate defaulted status to 'new', downgrading a qualified lead on every re-post."""
+    with TestClient(app) as client:
+        base = {"name": "Asha Rao", "phone": "+15550001111", "budget_max": 500000,
+                "preferred_location": "Midtown", "timeline": "3 months"}
+        assert client.post("/api/leads", json=base).json()["status"] == "qualified"
+        again = client.post("/api/leads", json={"name": "Asha Rao", "phone": "+15550001111"}).json()
+        assert again["status"] == "qualified"
+
+
+def test_patch_phone_is_normalized_and_unique():
+    with TestClient(app) as client:
+        a = client.post("/api/leads", json={"name": "A", "phone": "+15550002222"}).json()
+        b = client.post("/api/leads", json={"name": "B", "phone": "+15550003333"}).json()
+        assert client.patch(f"/api/leads/{a['id']}", json={"phone": "+1 555-000-4444"}).json()["phone"] == "+15550004444"
+        assert client.patch(f"/api/leads/{a['id']}", json={"phone": b["phone"]}).status_code == 409
+
+
+def test_twiml_escapes_caller_number():
+    """The caller's number was interpolated into XML unescaped."""
+    with TestClient(app) as client:
+        res = client.post("/api/twilio/incoming-call", data={"From": '"/><Hangup/><x a="'})
+        assert "<Hangup/>" not in res.text
+
+
+def test_chat_without_session_id_gets_its_own_session():
+    """Clients that omitted session_id all shared one global conversation."""
+    with TestClient(app) as client:
+        a = client.post("/api/chat", json={"message": "Hi"}).json()["session_id"]
+        b = client.post("/api/chat", json={"message": "Hi"}).json()["session_id"]
+        assert a != b
